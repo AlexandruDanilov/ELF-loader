@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <elf.h>
 #include <string.h>
+#include <sys/random.h>
 
 void *map_elf(const char *filename)
 {
@@ -132,6 +133,94 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	 * Note: Beware of the AT_RANDOM, AT_PHDR entries, the application will crash if you do not set them up properly.
 	 */
 	void *sp = NULL;
+	size_t stack_size = 16 * 1024 * 1024; // 16 MB
+	void *stack = mmap(NULL, stack_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
+	if (stack == MAP_FAILED) {
+		perror("stack mmap failed");
+		exit(1);
+	}
+
+	// Alloc stack in the middle of mmapped region (8 MB) so that the random shift down won't go out of bounds
+	uintptr_t stack_top  = (uintptr_t)stack + stack_size;
+	uintptr_t stack_bottom = stack_top - 8 * 1024 * 1024;
+
+	sp = (void *)stack_bottom;
+
+	// Argc
+	*(long *)stack_bottom = argc;
+	stack_bottom += sizeof(long);
+
+	// Argv
+	char **argv_ptrs = (char **)stack_bottom;
+	for (int i = 0; i < argc; i++) {
+		argv_ptrs[i] = NULL;
+	}
+	argv_ptrs[argc] = NULL;
+	stack_bottom += (argc + 1) * sizeof(char *);
+
+	size_t argv_string_size = 0;
+	for (int i = 0; i < argc; i++) {
+		argv_string_size += strlen(argv[i]) + 1;
+	}
+
+	void *string_area_argv = mmap(NULL, argv_string_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	if (string_area_argv == MAP_FAILED) {
+		perror("string area mmap failed");
+		exit(1);
+	}
+
+	for (int i = 0; i < argc; i++) {
+		size_t len = strlen(argv[i]) + 1;
+		memcpy(string_area_argv, argv[i], len);
+		argv_ptrs[i] = string_area_argv;
+		string_area_argv += len;
+	}
+
+	// Envp
+	int envc = 0;
+	while (envp[envc] != NULL) {
+		envc++;
+	}
+	char **envp_ptrs = (char **)stack_bottom;
+	for (int i = 0; i < envc; i++) {
+		envp_ptrs[i] = NULL;
+	}
+	envp_ptrs[envc] = NULL;
+	stack_bottom += (envc + 1) * sizeof(char *);
+
+	size_t envp_string_size = 0;
+	for (int i = 0; i < envc; i++) {
+		envp_string_size += strlen(envp[i]) + 1;
+	}
+
+	void *string_area_envp = mmap(NULL, envp_string_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	if (string_area_envp == MAP_FAILED) {
+		perror("string area env mmap failed");
+		exit(1);
+	}
+
+	for (int i = 0; i < envc; i++) {
+		size_t len = strlen(envp[i]) + 1;
+		memcpy(string_area_envp, envp[i], len);
+		envp_ptrs[i] = string_area_envp;
+		string_area_envp += len;
+	}
+
+	// Auxv
+	uintptr_t at_random_addr = stack_top - 16; // 16 bytes for AT_RANDOM
+	Elf64_auxv_t *auxv = (Elf64_auxv_t *)stack_bottom;
+	auxv[0] = (Elf64_auxv_t){AT_PHDR, (Elf64_Addr)(elf_contents + elf_header->e_phoff)};
+	auxv[1] = (Elf64_auxv_t){AT_PHENT, sizeof(Elf64_Phdr)};
+	auxv[2] = (Elf64_auxv_t){AT_PHNUM, elf_header->e_phnum};
+	auxv[3] = (Elf64_auxv_t){AT_PAGESZ, getpagesize()};
+	auxv[4] = (Elf64_auxv_t){AT_RANDOM, at_random_addr};
+	auxv[5] = (Elf64_auxv_t){AT_NULL, 0};
+	stack_bottom += 6 * sizeof(Elf64_auxv_t);	
+
+	// Set AT_RANDOM
+	unsigned char random_bytes[16];
+	getrandom(random_bytes, sizeof(random_bytes), 0);
+	memcpy((void *)at_random_addr, random_bytes, 16);
 
 	/**
 	 * TODO: Support Static PIE Executables
