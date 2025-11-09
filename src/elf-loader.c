@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 #define _GNU_SOURCE
+#define EI_CLASS	4		/* File class byte index */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,6 +45,21 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	 * Validate ELF magic bytes - "Not a valid ELF file" + exit code 3 if invalid.
 	 * Validate ELF class is 64-bit (ELFCLASS64) - "Not a 64-bit ELF" + exit code 4 if invalid.
 	 */
+
+	unsigned char elf_magic[4] = { 0x7f, 0x45, 0x4c, 0x46 }; // 0x7f E L F
+
+	for (int i = 0; i < 4; i++) {
+		if (((unsigned char *)elf_contents)[i] != elf_magic[i]) {
+			fprintf(stderr, "Not a valid ELF file\n");
+			exit(3);
+		}
+	}
+
+	if (((unsigned char *)elf_contents)[EI_CLASS] != 2) { // 1 for 32-bit, 2 for 64-bit
+		fprintf(stderr, "Not a 64-bit ELF\n");
+		exit(4);
+	}
+
 
 	/**
 	 * TODO: Load PT_LOAD segments
