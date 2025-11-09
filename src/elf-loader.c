@@ -9,6 +9,8 @@
 #include <unistd.h>
 #include <sys/mman.h>
 #include <fcntl.h>
+#include <elf.h>
+#include <string.h>
 
 void *map_elf(const char *filename)
 {
@@ -67,6 +69,29 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	 * For each PT_LOAD segment:
 	 * - Map the segments in memory. Permissions can be RWX for now.
 	 */
+	Elf64_Ehdr *elf_header = (Elf64_Ehdr *)elf_contents;
+	Elf64_Phdr *program_header = (Elf64_Phdr *)(elf_contents + elf_header->e_phoff);
+
+	for (int i = 0; i < elf_header->e_phnum; i++) {
+		if (program_header[i].p_type == PT_LOAD) {
+
+			// Base page address setup, calculate offset and size
+			Elf64_Addr page_start = program_header[i].p_vaddr & -getpagesize();
+			size_t page_offset = program_header[i].p_vaddr - page_start;
+			size_t map_size = program_header[i].p_memsz + page_offset;
+
+			// Map segment memory in page
+			void *mapped = mmap((void *)page_start, map_size, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+
+			if (mapped == MAP_FAILED) {
+				perror("mmap");
+				exit(1);
+			}
+
+			// Copy from file to mapped memory	
+			memcpy((char *)mapped + page_offset, (char *)elf_contents + program_header[i].p_offset, program_header[i].p_filesz);
+		}
+	}
 
 	/**
 	 * TODO: Load Memory Regions with Correct Permissions
@@ -92,7 +117,7 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	 */
 
 	// TODO: Set the entry point and the stack pointer
-	void (*entry)() = NULL;
+	void (*entry)() = (void (*)())elf_header->e_entry;
 
 	// Transfer control
 	__asm__ __volatile__(
