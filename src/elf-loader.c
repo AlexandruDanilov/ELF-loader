@@ -99,6 +99,30 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	 *	- Set memory permissions according to program header p_flags (PF_R, PF_W, PF_X).
 	 *	- Use mprotect() or map with the correct permissions directly using mmap().
 	 */
+	for (int i = 0; i < elf_header->e_phnum; i++) {
+		if (program_header[i].p_type == PT_LOAD) {
+
+			// Base page address setup, calculate offset and size
+			Elf64_Addr page_start = program_header[i].p_vaddr & -getpagesize();
+			size_t page_offset = program_header[i].p_vaddr - page_start;
+			size_t map_size = program_header[i].p_memsz + page_offset;
+
+			// Determine protection flags
+			int prot = 0;
+			if (program_header[i].p_flags & PF_R) 
+				prot |= PROT_READ;
+			if (program_header[i].p_flags & PF_W) 
+				prot |= PROT_WRITE;
+			if (program_header[i].p_flags & PF_X) 
+				prot |= PROT_EXEC;
+
+			// Set correctv prot
+			if (mprotect((void *)page_start, map_size, prot) < 0) {
+				perror("mprotect");
+				exit(1);
+			}
+		}
+	}
 
 	/**
 	 * TODO: Support Static Non-PIE Binaries with libc
