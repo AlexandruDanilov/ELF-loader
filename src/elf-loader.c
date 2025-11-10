@@ -73,13 +73,29 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	Elf64_Ehdr *elf_header = (Elf64_Ehdr *)elf_contents;
 	Elf64_Phdr *program_header = (Elf64_Phdr *)(elf_contents + elf_header->e_phoff);
 
-	for (int i = 0; i < elf_header->e_phnum; i++) {
-		if (program_header[i].p_type == PT_LOAD) {
+	uintptr_t load_base = 0;
+	if (elf_header->e_type == ET_DYN) {
+		load_base = 0x160000000; // Random PIE base
+	}
 
-			// Base page address setup, calculate offset and size
-			Elf64_Addr page_start = program_header[i].p_vaddr & -getpagesize();
-			size_t page_offset = program_header[i].p_vaddr - page_start;
-			size_t map_size = program_header[i].p_memsz + page_offset;
+		for (int i = 0; i < elf_header->e_phnum; i++) {
+		if (program_header[i].p_type == PT_LOAD) {
+			Elf64_Addr page_start;
+			size_t page_offset;
+			size_t map_size;
+
+			if (elf_header->e_type == ET_DYN) {
+				// PIE
+				Elf64_Addr final_vaddr = load_base + program_header[i].p_vaddr;
+				page_start = final_vaddr & -getpagesize();
+				page_offset = final_vaddr - page_start;
+			} else {
+				// Non-PIE
+				page_start = program_header[i].p_vaddr & -getpagesize();
+				page_offset = program_header[i].p_vaddr - page_start;
+			}
+
+			map_size = program_header[i].p_memsz + page_offset;
 
 			// Map segment memory in page
 			void *mapped = mmap((void *)page_start, map_size, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
@@ -89,7 +105,7 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 				exit(1);
 			}
 
-			// Copy from file to mapped memory	
+			// Copy from file to mapped memory
 			memcpy((char *)mapped + page_offset, (char *)elf_contents + program_header[i].p_offset, program_header[i].p_filesz);
 		}
 	}
@@ -102,19 +118,30 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	 */
 	for (int i = 0; i < elf_header->e_phnum; i++) {
 		if (program_header[i].p_type == PT_LOAD) {
+			Elf64_Addr page_start;
+			size_t page_offset;
+			size_t map_size;
 
-			// Base page address setup, calculate offset and size
-			Elf64_Addr page_start = program_header[i].p_vaddr & -getpagesize();
-			size_t page_offset = program_header[i].p_vaddr - page_start;
-			size_t map_size = program_header[i].p_memsz + page_offset;
+			if (elf_header->e_type == ET_DYN) {
+				// PIE
+				Elf64_Addr final_vaddr = load_base + program_header[i].p_vaddr;
+				page_start = final_vaddr & -getpagesize();
+				page_offset = final_vaddr - page_start;
+			} else {
+				// Non-PIE
+				page_start = program_header[i].p_vaddr & -getpagesize();
+				page_offset = program_header[i].p_vaddr - page_start;
+			}
+
+			map_size = program_header[i].p_memsz + page_offset;
 
 			// Determine protection flags
 			int prot = 0;
-			if (program_header[i].p_flags & PF_R) 
+			if (program_header[i].p_flags & PF_R)
 				prot |= PROT_READ;
-			if (program_header[i].p_flags & PF_W) 
+			if (program_header[i].p_flags & PF_W)
 				prot |= PROT_WRITE;
-			if (program_header[i].p_flags & PF_X) 
+			if (program_header[i].p_flags & PF_X)
 				prot |= PROT_EXEC;
 
 			// Set correctv prot
@@ -215,7 +242,7 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	auxv[3] = (Elf64_auxv_t){AT_PAGESZ, getpagesize()};
 	auxv[4] = (Elf64_auxv_t){AT_RANDOM, at_random_addr};
 	auxv[5] = (Elf64_auxv_t){AT_NULL, 0};
-	stack_bottom += 6 * sizeof(Elf64_auxv_t);	
+	stack_bottom += 6 * sizeof(Elf64_auxv_t);
 
 	// Set AT_RANDOM
 	unsigned char random_bytes[16];
@@ -229,8 +256,19 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	 * Stack setup (argc, argv, envp, auxv) same as above.
 	 */
 
+	if(elf_header->e_type == ET_DYN) {
+	Elf64_auxv_t *auxv_start = (Elf64_auxv_t *)(stack_bottom - 6 * sizeof(Elf64_auxv_t));
+	for (Elf64_auxv_t *auxv = auxv_start; auxv->a_type != AT_NULL; auxv++) {
+		if (auxv->a_type == AT_PHDR) {
+			auxv->a_un.a_val = load_base + elf_header->e_phoff;
+			break;
+		}
+	}
+}
+
+
 	// TODO: Set the entry point and the stack pointer
-	void (*entry)() = (void (*)())elf_header->e_entry;
+	void (*entry)() = (void (*)())(load_base + elf_header->e_entry);
 
 	// Transfer control
 	__asm__ __volatile__(
