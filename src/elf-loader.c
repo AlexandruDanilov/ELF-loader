@@ -74,26 +74,27 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	Elf64_Phdr *program_header = (Elf64_Phdr *)(elf_contents + elf_header->e_phoff);
 
 	uintptr_t load_base = 0;
-	if (elf_header->e_type == ET_DYN) {
+
+	if (elf_header->e_type == ET_DYN)
 		load_base = 0x160000000; // Random PIE base
-	}
 
 		for (int i = 0; i < elf_header->e_phnum; i++) {
-		if (program_header[i].p_type == PT_LOAD) {
-			Elf64_Addr page_start;
-			size_t page_offset;
-			size_t map_size;
+			if (program_header[i].p_type == PT_LOAD) {
+				Elf64_Addr page_start;
+				size_t page_offset;
+				size_t map_size;
 
-			if (elf_header->e_type == ET_DYN) {
-				// PIE
-				Elf64_Addr final_vaddr = load_base + program_header[i].p_vaddr;
-				page_start = final_vaddr & -getpagesize();
-				page_offset = final_vaddr - page_start;
-			} else {
-				// Non-PIE
-				page_start = program_header[i].p_vaddr & -getpagesize();
-				page_offset = program_header[i].p_vaddr - page_start;
-			}
+				if (elf_header->e_type == ET_DYN) {
+					// PIE
+					Elf64_Addr final_vaddr = load_base + program_header[i].p_vaddr;
+
+					page_start = final_vaddr & -getpagesize();
+					page_offset = final_vaddr - page_start;
+				} else {
+					// Non-PIE
+					page_start = program_header[i].p_vaddr & -getpagesize();
+					page_offset = program_header[i].p_vaddr - page_start;
+				}
 
 			map_size = program_header[i].p_memsz + page_offset;
 
@@ -125,6 +126,7 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 			if (elf_header->e_type == ET_DYN) {
 				// PIE
 				Elf64_Addr final_vaddr = load_base + program_header[i].p_vaddr;
+
 				page_start = final_vaddr & -getpagesize();
 				page_offset = final_vaddr - page_start;
 			} else {
@@ -137,6 +139,7 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 
 			// Determine protection flags
 			int prot = 0;
+
 			if (program_header[i].p_flags & PF_R)
 				prot |= PROT_READ;
 			if (program_header[i].p_flags & PF_W)
@@ -162,6 +165,7 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	void *sp = NULL;
 	size_t stack_size = 16 * 1024 * 1024; // 16 MB
 	void *stack = mmap(NULL, stack_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
+
 	if (stack == MAP_FAILED) {
 		perror("stack mmap failed");
 		exit(1);
@@ -179,18 +183,20 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 
 	// Argv
 	char **argv_ptrs = (char **)stack_bottom;
-	for (int i = 0; i < argc; i++) {
+
+	for (int i = 0; i < argc; i++)
 		argv_ptrs[i] = NULL;
-	}
+
 	argv_ptrs[argc] = NULL;
 	stack_bottom += (argc + 1) * sizeof(char *);
 
 	size_t argv_string_size = 0;
-	for (int i = 0; i < argc; i++) {
+
+	for (int i = 0; i < argc; i++)
 		argv_string_size += strlen(argv[i]) + 1;
-	}
 
 	void *string_area_argv = mmap(NULL, argv_string_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+
 	if (string_area_argv == MAP_FAILED) {
 		perror("string area mmap failed");
 		exit(1);
@@ -198,6 +204,7 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 
 	for (int i = 0; i < argc; i++) {
 		size_t len = strlen(argv[i]) + 1;
+
 		memcpy(string_area_argv, argv[i], len);
 		argv_ptrs[i] = string_area_argv;
 		string_area_argv += len;
@@ -205,22 +212,25 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 
 	// Envp
 	int envc = 0;
-	while (envp[envc] != NULL) {
+
+	while (envp[envc] != NULL)
 		envc++;
-	}
+
 	char **envp_ptrs = (char **)stack_bottom;
-	for (int i = 0; i < envc; i++) {
+
+	for (int i = 0; i < envc; i++)
 		envp_ptrs[i] = NULL;
-	}
+
 	envp_ptrs[envc] = NULL;
 	stack_bottom += (envc + 1) * sizeof(char *);
 
 	size_t envp_string_size = 0;
-	for (int i = 0; i < envc; i++) {
+
+	for (int i = 0; i < envc; i++)
 		envp_string_size += strlen(envp[i]) + 1;
-	}
 
 	void *string_area_envp = mmap(NULL, envp_string_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+
 	if (string_area_envp == MAP_FAILED) {
 		perror("string area env mmap failed");
 		exit(1);
@@ -228,6 +238,7 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 
 	for (int i = 0; i < envc; i++) {
 		size_t len = strlen(envp[i]) + 1;
+
 		memcpy(string_area_envp, envp[i], len);
 		envp_ptrs[i] = string_area_envp;
 		string_area_envp += len;
@@ -236,6 +247,7 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	// Auxv
 	uintptr_t at_random_addr = stack_top - 16; // 16 bytes for AT_RANDOM
 	Elf64_auxv_t *auxv = (Elf64_auxv_t *)stack_bottom;
+
 	auxv[0] = (Elf64_auxv_t){AT_PHDR, (Elf64_Addr)(elf_contents + elf_header->e_phoff)};
 	auxv[1] = (Elf64_auxv_t){AT_PHENT, sizeof(Elf64_Phdr)};
 	auxv[2] = (Elf64_auxv_t){AT_PHNUM, elf_header->e_phnum};
@@ -246,6 +258,7 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 
 	// Set AT_RANDOM
 	unsigned char random_bytes[16];
+
 	getrandom(random_bytes, sizeof(random_bytes), 0);
 	memcpy((void *)at_random_addr, random_bytes, 16);
 
@@ -256,15 +269,16 @@ void load_and_run(const char *filename, int argc, char **argv, char **envp)
 	 * Stack setup (argc, argv, envp, auxv) same as above.
 	 */
 
-	if(elf_header->e_type == ET_DYN) {
-	Elf64_auxv_t *auxv_start = (Elf64_auxv_t *)(stack_bottom - 6 * sizeof(Elf64_auxv_t));
-	for (Elf64_auxv_t *auxv = auxv_start; auxv->a_type != AT_NULL; auxv++) {
-		if (auxv->a_type == AT_PHDR) {
-			auxv->a_un.a_val = load_base + elf_header->e_phoff;
-			break;
+	if (elf_header->e_type == ET_DYN) {
+		Elf64_auxv_t *auxv_start = (Elf64_auxv_t *)(stack_bottom - 6 * sizeof(Elf64_auxv_t));
+
+		for (Elf64_auxv_t *auxv = auxv_start; auxv->a_type != AT_NULL; auxv++) {
+			if (auxv->a_type == AT_PHDR) {
+				auxv->a_un.a_val = load_base + elf_header->e_phoff;
+				break;
+			}
 		}
 	}
-}
 
 
 	// TODO: Set the entry point and the stack pointer
